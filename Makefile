@@ -1,24 +1,33 @@
-APP=app
-BPF_SRC=bpf/networkdata.bpf.c
-BPF_OBJ=networkdata.bpf.o
-SRCS=main.c network/loadernwd.c network/dataformat.c
+APP = app
+CC = clang
 
+BPF_SRC = bpf/network/tls_plaintext.bpf.c
+BPF_OBJ = bpf/network/tls_plaintext.bpf.o
+SKEL_DIR = headers
+SKEL = $(SKEL_DIR)/network.skel.h
 
-.PHONY: $(APP)
-$(APP): skel
-	clang -Iheaders $(SRCS) -lbpf -lelf -lnghttp2 -o $(APP)
+SRCS = main/main.c bpf/loaders/loader.c
 
-.PHONY: vmlinux
+CFLAGS = -g -O2 -Wall -I$(SKEL_DIR) -Ibpf/loaders -Ibpf
+LIBS = -lbpf -lelf -lz
+
+.PHONY: all
+all: $(APP)
+
+$(APP): $(SKEL) $(SRCS)
+	$(CC) $(CFLAGS) $(SRCS) $(LIBS) -o $(APP)
+
 vmlinux:
-	bpftool btf dump file /sys/kernel/btf/vmlinux format c > headers/vmlinux.h
+	bpftool btf dump file /sys/kernel/btf/vmlinux format c > bpf/vmlinux.h
 
-.PHONY: bpf
-bpf: vmlinux
-	clang -g -O2 -target bpf -D__TARGET_ARCH_x86 -Iheaders -c $(BPF_SRC) -o $(BPF_OBJ)
+$(BPF_OBJ): $(BPF_SRC) vmlinux
+	clang -g -O2 -target bpf -D__TARGET_ARCH_x86 \
+		-I bpf -I bpf/network -I headers \
+		-c $(BPF_SRC) -o $(BPF_OBJ)
 
-.PHONY: skel
-skel: bpf
-	bpftool gen skeleton $(BPF_OBJ) name network > headers/network.skel.h
+$(SKEL): $(BPF_OBJ)
+	mkdir -p $(SKEL_DIR)
+	bpftool gen skeleton $(BPF_OBJ) name network > $(SKEL)
 
 .PHONY: run
 run: $(APP)
@@ -26,5 +35,4 @@ run: $(APP)
 
 .PHONY: clean
 clean:
-	-rm -rf *.o *.skel.h vmlinux.h $(APP)
-
+	rm -rf $(APP) $(BPF_OBJ) $(SKEL_DIR) bpf/vmlinux.h
